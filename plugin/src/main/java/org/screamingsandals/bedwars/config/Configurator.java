@@ -175,6 +175,18 @@ public class Configurator {
         checkOrSetConfig(modify, "allowed-commands", new ArrayList<>());
         checkOrSetConfig(modify, "change-allowed-commands-to-blacklist", false);
 
+        checkOrSetConfig(modify, "redis.enabled", false);
+        checkOrSetConfig(modify, "redis.host", "127.0.0.1");
+        checkOrSetConfig(modify, "redis.port", 6379);
+        checkOrSetConfig(modify, "redis.username", "");
+        checkOrSetConfig(modify, "redis.password", "");
+        checkOrSetConfig(modify, "redis.ssl", false);
+        checkOrSetConfig(modify, "redis.max-connections", 20);
+        checkOrSetConfig(modify, "redis.pool-config.max-idle", 10);
+        checkOrSetConfig(modify, "redis.pool-config.min-idle", 2);
+        checkOrSetConfig(modify, "redis.server-address", "");
+        checkOrSetConfig(modify, "redis.mode", "");
+
         checkOrSetConfig(modify, "bungee.enabled", false);
         checkOrSetConfig(modify, "bungee.serverRestart", false);
         checkOrSetConfig(modify, "bungee.serverStop", false);

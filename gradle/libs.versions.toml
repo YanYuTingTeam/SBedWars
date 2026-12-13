@@ -2,6 +2,7 @@
 # shaded libraries
 bstats = "2.2.1"
 hikari = "3.3.0"
+jedis = "7.5.2"
 simpleinventories = "1.0.6.20"
 mclogs-api = "3.0.1"
 
@@ -31,6 +32,7 @@ lombok = "9.2.0"
 # shaded libraries
 bstats = { group = "org.bstats", name = "bstats-bukkit", version.ref = "bstats" }
 hikari = { group = "com.zaxxer", name = "HikariCP", version.ref = "hikari" }
+jedis = { group = "redis.clients", name = "jedis", version.ref = "jedis" }
 simpleinventories = { group = "org.screamingsandals.simpleinventories", name = "SimpleInventories-Core", version.ref = "simpleinventories" }
 mclogs-api = { group = "gs.mclo", name = "api", version.ref = "mclogs-api" }
 

@@ -75,6 +75,7 @@ public class GamePlayer {
                         && !Main.getConfigurator().config.getBoolean("bungee.serverStop")) {
                     new BukkitRunnable() {
                         public void run() {
+                            if (Main.getInstance().getRedisMatch() != null && (!player.isOnline() || Main.isPlayerInGame(player))) return;
                             try {
                                 Game game = null;
                                 if (Main.getConfigurator().config.getBoolean("bungee.random-game-selection.enabled")) {

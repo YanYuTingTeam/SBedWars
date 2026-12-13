@@ -2692,6 +2692,10 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
         return false;
     }
 
+    public boolean isPreparing() {
+        return preparing;
+    }
+
     public GameStatus getStatus() {
         return status;
     }

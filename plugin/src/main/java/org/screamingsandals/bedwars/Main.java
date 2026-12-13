@@ -57,6 +57,7 @@ import org.screamingsandals.bedwars.lib.nms.utils.TagApplier;
 import org.screamingsandals.bedwars.lib.nms.utils.Version;
 import org.screamingsandals.bedwars.listener.*;
 import org.screamingsandals.bedwars.placeholderapi.BedwarsExpansion;
+import org.screamingsandals.bedwars.redis.RedisMatch;
 import org.screamingsandals.bedwars.special.SpecialRegister;
 import org.screamingsandals.bedwars.statistics.PlayerStatisticManager;
 import org.screamingsandals.bedwars.tab.TabManager;
@@ -111,6 +112,7 @@ public class Main extends JavaPlugin implements BedwarsAPI {
     private Metrics metrics;
     private Game selectedGame;
     private boolean preSelectGames;
+    private RedisMatch redisMatch;
 
     static {
         // ColorChanger list of materials
@@ -200,6 +202,7 @@ public class Main extends JavaPlugin implements BedwarsAPI {
 
     public static void removeGame(Game game) {
         instance.games.remove(game.getName());
+        if (instance.redisMatch != null) instance.redisMatch.requestSync();
         if (instance.selectedGame == game) {
             instance.selectedGame = null;
             instance.reselectGame();
@@ -372,8 +375,13 @@ public class Main extends JavaPlugin implements BedwarsAPI {
         return instance.tabManager;
     }
 
+    public RedisMatch getRedisMatch() {
+        return redisMatch;
+    }
+
     public void onEnable() {
         instance = this;
+        isDisabling = false;
         version = this.getDescription().getVersion();
         boolean snapshot = version.toLowerCase().contains("pre") || version.toLowerCase().contains("snapshot");
         isSpigot = ClassStorage.IS_SPIGOT_SERVER;
@@ -448,6 +456,7 @@ public class Main extends JavaPlugin implements BedwarsAPI {
         new ListCommand();
         new RejoinCommand();
         new ReloadCommand();
+        new RedisConnectCommand();
         new RemoveholoCommand();
         new StatsCommand();
         new MainlobbyCommand();
@@ -482,7 +491,14 @@ public class Main extends JavaPlugin implements BedwarsAPI {
         } else {
             getServer().getPluginManager().registerEvents(new LegacyWaterListener(), this);
         }
-        if (Main.getConfigurator().config.getBoolean("bungee.enabled") && Main.getConfigurator().config.getBoolean("bungee.motd.enabled")) {
+        if (configurator.config.getBoolean("redis.enabled")) {
+            try {
+                redisMatch = new RedisMatch(this, configurator.config.getConfigurationSection("redis"));
+            } catch (RuntimeException | LinkageError e) {
+                getLogger().log(java.util.logging.Level.SEVERE, "Redis matching could not start", e);
+            }
+        }
+        if (redisMatch == null && configurator.config.getBoolean("bungee.enabled") && configurator.config.getBoolean("bungee.motd.enabled")) {
             getServer().getPluginManager().registerEvents(new BungeeMotdListener(), this);
         }
         getServer().getPluginManager().registerEvents(new LobbyInvisibleListener(), this);
@@ -638,6 +654,10 @@ public class Main extends JavaPlugin implements BedwarsAPI {
 
     public void onDisable() {
         isDisabling = true;
+        if (redisMatch != null) {
+            redisMatch.close();
+            redisMatch = null;
+        }
         if (signManager != null) {
             signManager.save();
         }

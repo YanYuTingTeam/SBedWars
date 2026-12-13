@@ -211,6 +211,7 @@ public class DumpCommand extends BaseCommand {
                     config.set("database.password", "SECRET");
                     config.set("database.table-prefix", "bw_");
                     config.set("database.useSSL", false);
+                    config.set("redis", null);
 
                     files.add(new AFile("config.yml", "yaml", config.saveToString()));
                 } catch (IOException | InvalidConfigurationException e) {

@@ -310,9 +310,11 @@ public class PlayerListener implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
 
-        if (Game.isBungeeEnabled() && Main.getConfigurator().config.getBoolean("bungee.auto-game-connect", false)) {
+        if (Game.isBungeeEnabled() && Main.getConfigurator().config.getBoolean("bungee.auto-game-connect", false)
+                && (Main.getInstance().getRedisMatch() == null || !Main.getInstance().getRedisMatch().hasTarget(player))) {
             new BukkitRunnable() {
                 public void run() {
+                    if (Main.getInstance().getRedisMatch() != null && (!player.isOnline() || Main.isPlayerInGame(player))) return;
                     try {
                         Game game = null;
                         if (Main.getConfigurator().config.getBoolean("bungee.random-game-selection.enabled")) {

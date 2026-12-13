@@ -44,6 +44,10 @@ subprojects {
     }
 
     configureShadowPlugin {
+        relocate("redis.clients", "org.screamingsandals.bedwars.lib.redis.clients")
+        relocate("org.apache.commons.pool2", "org.screamingsandals.bedwars.lib.pool2")
+        relocate("org.json", "org.screamingsandals.bedwars.lib.json")
+        relocate("com.google.gson", "org.screamingsandals.bedwars.lib.gson")
         relocate("com.zaxxer", "org.screamingsandals.bedwars.lib.HikariCP")
         relocate("org.screamingsandals.simpleinventories", "org.screamingsandals.bedwars.lib.sgui")
         relocate("org.bstats", "org.screamingsandals.bedwars.lib.bstats")

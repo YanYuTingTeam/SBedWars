@@ -25,11 +25,18 @@ dependencies {
     implementation(project(":BedWars-API"))
     implementation(project(":BedWars-NMS"))
     implementation(libs.hikari)
+    implementation(libs.jedis)
     implementation(libs.simpleinventories)
     implementation(libs.bstats)
     implementation(libs.mclogs.api) {
         exclude(group="*", module="*")
     }
+
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test {
+    inputs.property("redisTestPort", providers.environmentVariable("SBW_TEST_REDIS_PORT").orElse(""))
 }
 
 tasks.processResources {
