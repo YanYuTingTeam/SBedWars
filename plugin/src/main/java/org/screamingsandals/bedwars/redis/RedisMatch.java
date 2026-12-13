@@ -51,6 +51,7 @@ public final class RedisMatch implements Listener, AutoCloseable {
     private final RedisSettings settings;
     private final RedisManager redis;
     private final RedisPlayerListener players;
+    private final RoomTeleportListener teleports;
     private final Set<String> warned = new HashSet<>();
     private final BukkitTask heartbeat;
     private BukkitTask pendingSync;
@@ -59,10 +60,15 @@ public final class RedisMatch implements Listener, AutoCloseable {
         this.plugin = plugin;
         settings = new RedisSettings(config);
         players = new RedisPlayerListener(plugin, settings);
+        teleports = new RoomTeleportListener(plugin, players);
         redis = new RedisManager(RedisSettings.createClient(config), plugin.getLogger(), settings.address,
                 task -> Bukkit.getScheduler().runTask(plugin, task), () -> sync(true), players::handle, players::cancelPreparation);
         Bukkit.getPluginManager().registerEvents(this, plugin);
         Bukkit.getPluginManager().registerEvents(players, plugin);
+        Bukkit.getPluginManager().registerEvents(teleports, plugin);
+        if (Game.isBungeeEnabled()) {
+            Bukkit.getMessenger().registerIncomingPluginChannel(plugin, "BungeeCord", players);
+        }
         heartbeat = Bukkit.getScheduler().runTaskTimer(plugin, () -> sync(true), 600L, 600L);
         redis.reconnect();
     }
@@ -73,6 +79,22 @@ public final class RedisMatch implements Listener, AutoCloseable {
 
     public boolean hasTarget(Player player) {
         return players.hasTarget(player);
+    }
+
+    public boolean shouldSkipAutoJoin(Player player) {
+        return players.isStopping() || hasTarget(player) || RoomMenu.shouldShow(player) || RoomTeleportListener.isPatrolling(player);
+    }
+
+    public boolean tryShowMenu(Player player) {
+        if (!player.hasPermission("bw.bypass")) return false;
+        RoomMenu.show(player, players::canJoin);
+        return true;
+    }
+
+    public boolean trySelectRoom(Player player, String name) {
+        if (!player.hasPermission("bw.bypass")) return false;
+        players.selectRoom(player, name);
+        return true;
     }
 
     private static boolean loaded(World world) {
@@ -186,6 +208,8 @@ public final class RedisMatch implements Listener, AutoCloseable {
     public void close() {
         heartbeat.cancel();
         if (pendingSync != null) pendingSync.cancel();
+        Bukkit.getMessenger().unregisterIncomingPluginChannel(plugin, "BungeeCord", players);
+        teleports.clear();
         players.clear();
         redis.close();
     }

@@ -20,6 +20,7 @@
 package org.screamingsandals.bedwars.redis;
 
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -29,20 +30,24 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerLoginEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.bukkit.scheduler.BukkitTask;
 import org.screamingsandals.bedwars.Main;
 import org.screamingsandals.bedwars.api.game.GameStatus;
 import org.screamingsandals.bedwars.game.Game;
 import org.spigotmc.event.player.PlayerSpawnLocationEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 
 /** Accessed only from Bukkit's main thread. A preparation selects a room, it does not reserve a seat. */
-final class RedisPlayerListener implements Listener {
+final class RedisPlayerListener implements Listener, PluginMessageListener {
     private static final String FAILED = "§c目标游戏已不可用，请从大厅重新加入。";
     private final Main plugin;
     private final RedisSettings settings;
@@ -53,7 +58,7 @@ final class RedisPlayerListener implements Listener {
 
     private static final class Target {
         final Game game;
-        final MatchRequest request;
+        final MatchRequest request; // ServerShout invitations have no Redis request.
         final GameStatus status;
         BukkitTask timeout;
         boolean invalid;
@@ -107,30 +112,68 @@ final class RedisPlayerListener implements Listener {
                 .anyMatch(value -> value.getOwningPlugin() == source && requestId.toString().equals(value.asString()));
     }
 
-    private Game bestRoom(String mode) {
-        Game best = null;
-        for (String name : Main.getGameNames()) {
-            Game game = Main.getGame(name);
-            if (game.getStatus() == GameStatus.WAITING && mode.equals(settings.modeFor(game)) && canJoin(game)
-                    && (best == null || game.countPlayers() > best.countPlayers())) {
-                best = game;
-            }
+    @Override
+    public void onPluginMessageReceived(String channel, Player carrier, byte[] message) {
+        ServerInvite invite = ServerInvite.parse(channel, message);
+        if (invite == null || stopping) return;
+        // The proxy can deliver through any connected player, including the inviter.
+        Player player = Bukkit.getPlayer(invite.playerId);
+        Target existing = pending.get(invite.playerId);
+        if ((existing != null && existing.request != null) || (player != null && loggingIn.containsKey(player))) return;
+        Player inviter = Bukkit.getPlayer(invite.inviterId);
+        Game game = inviter == null ? null : (Game) plugin.getGameOfPlayer(inviter);
+        if (game != null && player != null && plugin.getGameOfPlayer(player) == game) return;
+        if (!canJoin(game)) game = bestRoom(null);
+        if (game == null) return;
+        if (player != null && player.isOnline()) {
+            remove(pending, invite.playerId);
+            if (!join(player, game)) player.sendMessage(FAILED);
+        } else {
+            put(pending, invite.playerId, new Target(game, null), 60L);
         }
-        return best;
     }
 
-    private boolean canJoin(Game game) {
-        if (RedisMatch.spawn(game) == null) return false;
+    void selectRoom(Player player, String name) {
+        org.screamingsandals.bedwars.api.game.Game current = plugin.getGameOfPlayer(player);
+        if (current != null && current.getStatus() != GameStatus.WAITING) {
+            player.sendMessage("§c游戏已经开始，无法切换房间。");
+            return;
+        }
+        Game game = Main.getGame(name);
+        if (name.isEmpty() || (game == null && name.equalsIgnoreCase("random"))) game = bestRoom(null);
+        if (game != null && game == current) return;
+        if (!canJoin(game) || !join(player, game)) player.sendMessage("§c当前没有可加入的目标房间。");
+    }
+
+    private Game bestRoom(String mode) {
+        List<Game> candidates = new ArrayList<>();
+        int highest = 0;
+        for (String name : Main.getGameNames()) {
+            Game game = Main.getGame(name);
+            if (game.getStatus() != GameStatus.WAITING || !canJoin(game)) continue;
+            if (mode != null && !mode.equals(settings.modeFor(game))) continue;
+            int count = game.countPlayers();
+            if (count > highest) {
+                candidates.clear();
+                highest = count;
+            }
+            if (count == highest) candidates.add(game);
+        }
+        return candidates.isEmpty() ? null : candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+    }
+
+    boolean canJoin(Game game) {
+        if (stopping || RedisMatch.spawn(game) == null) return false;
         if (game.getStatus() == GameStatus.RUNNING) return game.getOriginalOrInheritedSpectatorJoin();
         return game.countPlayers() < game.getMaxPlayers();
     }
 
     private boolean valid(Target target) {
         return !stopping && !target.invalid && target.game.getStatus() == target.status
-                && target.request.mode.equals(settings.modeFor(target.game)) && canJoin(target.game);
+                && (target.request == null || target.request.mode.equals(settings.modeFor(target.game))) && canJoin(target.game);
     }
 
-    private boolean join(Player player, Game game) {
+    boolean join(Player player, Game game) {
         if (plugin.getGameOfPlayer(player) == game) return true;
         try {
             // changeGame(null) would first send the player back to the Bungee lobby.
@@ -172,7 +215,14 @@ final class RedisPlayerListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onSpawn(PlayerSpawnLocationEvent event) {
         Target target = loggingIn.get(event.getPlayer());
-        if (target == null || !valid(target)) return;
+        if (target == null) {
+            if (!hasTarget(event.getPlayer()) && RoomMenu.shouldShow(event.getPlayer()) && Game.isBungeeEnabled()
+                    && !Bukkit.getWorlds().isEmpty()) {
+                event.setSpawnLocation(Bukkit.getWorlds().get(0).getSpawnLocation());
+            }
+            return;
+        }
+        if (!valid(target)) return;
         Location spawn = RedisMatch.spawn(target.game);
         event.setSpawnLocation(spawn.clone());
     }
@@ -183,7 +233,18 @@ final class RedisPlayerListener implements Listener {
         Target target = remove(loggingIn, player);
         Target late = remove(pending, player.getUniqueId());
         if (target == null) target = late;
-        if (target == null) return;
+        if (target == null) {
+            if (!stopping && RoomMenu.shouldShow(player) && !Main.isPlayerInGame(player)) {
+                event.setJoinMessage(null);
+                if (Game.isBungeeEnabled()) {
+                    player.setGameMode(GameMode.SPECTATOR);
+                    player.setAllowFlight(true);
+                    player.setFlying(true);
+                }
+                RoomMenu.show(player, this::canJoin);
+            }
+            return;
+        }
         event.setJoinMessage(null);
         if (!valid(target) || !join(player, target.game)) player.kickPlayer(FAILED);
     }

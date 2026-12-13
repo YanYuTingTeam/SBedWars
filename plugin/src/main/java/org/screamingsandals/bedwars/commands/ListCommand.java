@@ -20,7 +20,9 @@
 package org.screamingsandals.bedwars.commands;
 
 import org.screamingsandals.bedwars.Main;
+import org.screamingsandals.bedwars.redis.RedisMatch;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 import java.util.List;
 
@@ -34,6 +36,8 @@ public class ListCommand extends BaseCommand {
 
     @Override
     public boolean execute(CommandSender sender, List<String> args) {
+        RedisMatch redis = Main.getInstance().getRedisMatch();
+        if (sender instanceof Player && redis != null && redis.tryShowMenu((Player) sender)) return true;
         sender.sendMessage(i18n("list_header"));
         Main.sendGameListInfo(sender);
         return true;

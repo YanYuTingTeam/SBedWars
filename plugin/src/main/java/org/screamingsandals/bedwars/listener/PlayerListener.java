@@ -45,6 +45,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.MetadataValue;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.screamingsandals.bedwars.Main;
+import org.screamingsandals.bedwars.redis.RedisMatch;
 import org.screamingsandals.bedwars.api.APIUtils;
 import org.screamingsandals.bedwars.api.RunningTeam;
 import org.screamingsandals.bedwars.api.boss.StatusBar;
@@ -310,11 +311,12 @@ public class PlayerListener implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
 
+        RedisMatch redis = Main.getInstance().getRedisMatch();
         if (Game.isBungeeEnabled() && Main.getConfigurator().config.getBoolean("bungee.auto-game-connect", false)
-                && (Main.getInstance().getRedisMatch() == null || !Main.getInstance().getRedisMatch().hasTarget(player))) {
+                && (redis == null || !redis.shouldSkipAutoJoin(player))) {
             new BukkitRunnable() {
                 public void run() {
-                    if (Main.getInstance().getRedisMatch() != null && (!player.isOnline() || Main.isPlayerInGame(player))) return;
+                    if (redis != null && (!player.isOnline() || Main.isPlayerInGame(player) || redis.shouldSkipAutoJoin(player))) return;
                     try {
                         Game game = null;
                         if (Main.getConfigurator().config.getBoolean("bungee.random-game-selection.enabled")) {
