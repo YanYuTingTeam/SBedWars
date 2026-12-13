@@ -30,45 +30,54 @@ import org.screamingsandals.bedwars.game.Game;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 final class RoomMenu {
     private RoomMenu() {
     }
 
-    static boolean shouldShow(Player player) {
-        return player.hasPermission("bw.bypass") && Main.getGameNames().size() > 1;
+    enum State {
+        RUNNING("running"), WAITING("waiting"), IDLE("idle"), STOPPED("stopped");
+        final String key;
+        State(String key) { this.key = key; }
+
+        static State of(GameStatus status, int players, int minimum) {
+            if (status == GameStatus.RUNNING) return RUNNING;
+            if (status != GameStatus.WAITING) return STOPPED;
+            return players >= Math.max(1, minimum) ? WAITING : IDLE;
+        }
     }
 
-    private static int priority(Game game) {
-        if (game.getStatus() == GameStatus.RUNNING) return 0;
-        return game.getStatus() == GameStatus.WAITING ? 1 : 2;
-    }
-
-    static void show(Player player, Predicate<Game> canJoin) {
-        List<Game> games = new ArrayList<>();
-        for (String name : Main.getGameNames()) games.add(Main.getGame(name));
-        if (games.isEmpty()) {
-            player.sendMessage("§c没有可加入的游戏！");
-            return;
+    static void show(Player player, RoomSettings settings, Predicate<Game> canJoin) {
+        Map<State, List<Game>> rows = new EnumMap<>(State.class);
+        for (State state : State.values()) rows.put(state, new ArrayList<>());
+        for (String name : Main.getGameNames()) {
+            Game game = Main.getGame(name);
+            rows.get(State.of(game.getStatus(), game.countPlayers(), game.getMinPlayers())).add(game);
         }
-        games.sort(Comparator.comparingInt(RoomMenu::priority)
-                .thenComparing(Comparator.comparingInt(Game::countPlayers).reversed())
-                .thenComparing(Game::getName));
-        player.sendMessage("§6§l请选择你要加入的游戏：");
-        TextComponent line = new TextComponent("");
-        line.addExtra(button("§c[快速加入] ", "§7优先加入人数最多的可用等待房间",
-                Main.isGameExists("random") ? "/bw join" : "/bw join random"));
-        for (Game game : games) {
-            boolean available = canJoin.test(game);
-            String color = !available ? "§8" : game.getStatus() == GameStatus.RUNNING ? "§a" : "§b";
-            String action = !available ? "§c暂不可加入" : game.getStatus() == GameStatus.RUNNING ? "§a点击旁观" : "§b点击加入";
-            String hover = action + " §f" + game.getName() + "\n§7玩家：§f" + game.countPlayers() + "/" + game.getMaxPlayers()
-                    + "\n§7状态：§f" + game.getStatus().name();
-            line.addExtra(button(color + "[" + game.getName() + "] ", hover, available ? "/bw join " + game.getName() : null));
-        }
-        player.spigot().sendMessage(line);
+        TextComponent header = new TextComponent(settings.text("menu.header") + " ");
+        header.addExtra(button(settings.text("menu.quick-join"), settings.lines("menu.quick-join-hover"), "/sbwjoin quick"));
+        player.spigot().sendMessage(header);
+        rows.forEach((state, games) -> {
+            if (games.isEmpty() && settings.config().getBoolean("menu.hide-empty-rows")) return;
+            games.sort(Comparator.comparingInt(Game::countPlayers).reversed().thenComparing(Game::getName));
+            TextComponent row = new TextComponent(settings.text("menu.labels." + state.key));
+            if (games.isEmpty()) row.addExtra("§7无");
+            for (Game game : games) {
+                boolean available = canJoin.test(game);
+                String name = game.getName();
+                String color = settings.text("menu.colors." + (available ? state.key : "stopped"));
+                String hover = settings.lines("menu.hover." + (!available ? "stopped" : state == State.RUNNING ? "running" : "normal"))
+                        .replace("{game}", name).replace("{status}", game.getStatus().name())
+                        .replace("{players}", String.valueOf(game.countPlayers()))
+                        .replace("{maxplayers}", String.valueOf(game.getMaxPlayers()));
+                row.addExtra(button(color + "[" + name + "] ", hover, available ? "/sbwjoin join " + name : null));
+            }
+            player.spigot().sendMessage(row);
+        });
     }
 
     private static TextComponent button(String label, String hover, String command) {

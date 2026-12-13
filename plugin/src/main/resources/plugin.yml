@@ -44,3 +44,11 @@ commands:
     usage: "/bw [subcommand]"
     aliases:
       - bedwars
+  sbwjoin:
+    description: BedWars 管理员选房与本地大厅
+    usage: "/sbwjoin [list|quick|join <地图>|lobby|reload]"
+    aliases: [sjoin, bwlist, serverjoiner]
+permissions:
+  sbedwarsserverjoiner.admin:
+    description: 管理员选房与旁观（兼容原 SBedwarsServerJoiner）
+    default: op

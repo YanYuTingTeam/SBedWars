@@ -58,6 +58,7 @@ import org.screamingsandals.bedwars.lib.nms.utils.Version;
 import org.screamingsandals.bedwars.listener.*;
 import org.screamingsandals.bedwars.placeholderapi.BedwarsExpansion;
 import org.screamingsandals.bedwars.redis.RedisMatch;
+import org.screamingsandals.bedwars.redis.RoomSelection;
 import org.screamingsandals.bedwars.special.SpecialRegister;
 import org.screamingsandals.bedwars.statistics.PlayerStatisticManager;
 import org.screamingsandals.bedwars.tab.TabManager;
@@ -113,6 +114,7 @@ public class Main extends JavaPlugin implements BedwarsAPI {
     private Game selectedGame;
     private boolean preSelectGames;
     private RedisMatch redisMatch;
+    private RoomSelection roomSelection;
 
     static {
         // ColorChanger list of materials
@@ -375,6 +377,10 @@ public class Main extends JavaPlugin implements BedwarsAPI {
         return instance.tabManager;
     }
 
+    public RoomSelection getRoomSelection() {
+        return roomSelection;
+    }
+
     public RedisMatch getRedisMatch() {
         return redisMatch;
     }
@@ -497,6 +503,10 @@ public class Main extends JavaPlugin implements BedwarsAPI {
             } catch (RuntimeException | LinkageError e) {
                 getLogger().log(java.util.logging.Level.SEVERE, "Redis matching could not start", e);
             }
+        }
+        roomSelection = new RoomSelection(this);
+        if (getServer().getPluginManager().getPlugin("SBedwarsServerJoiner") != null) {
+            getLogger().warning("Room selection is built in. Remove SBedwarsServerJoiner.jar to avoid duplicate join handlers.");
         }
         if (redisMatch == null && configurator.config.getBoolean("bungee.enabled") && configurator.config.getBoolean("bungee.motd.enabled")) {
             getServer().getPluginManager().registerEvents(new BungeeMotdListener(), this);
@@ -654,6 +664,10 @@ public class Main extends JavaPlugin implements BedwarsAPI {
 
     public void onDisable() {
         isDisabling = true;
+        if (roomSelection != null) {
+            roomSelection.close();
+            roomSelection = null;
+        }
         if (redisMatch != null) {
             redisMatch.close();
             redisMatch = null;

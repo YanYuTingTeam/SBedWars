@@ -45,11 +45,29 @@ public class MatchRequestTest {
     public void matchesBothWireFormats() {
         MatchRequest prepared = MatchRequest.parse(MatchRequest.PREPARE, legacy + "," + id, address);
         assertEquals(id, prepared.requestId);
+        assertEquals("ready", prepared.accepted(false));
+        assertEquals("joined", prepared.accepted(true));
         assertEquals(player, prepared.playerId);
         assertEquals("dul", prepared.mode);
         assertEquals("Airshow", prepared.arena);
         assertNull(MatchRequest.parse(MatchRequest.MATCH, legacy, address).requestId);
         assertEquals("", MatchRequest.parse(MatchRequest.MATCH, player + ",44,," + address, address).arena);
+    }
+
+    @Test
+    public void acceptsOnlyTheSenderForTicketedTransfers() {
+        UUID ticket = UUID.randomUUID();
+        String prefix = legacy + "," + id + "," + ticket + ",";
+        MatchRequest prepared = MatchRequest.parse(MatchRequest.PREPARE, prefix + player, address);
+        assertEquals(id, prepared.requestId);
+        assertEquals(ticket, prepared.ticket);
+        assertEquals("reserved", prepared.accepted(false));
+        assertEquals("seated", prepared.accepted(true));
+        assertNull(MatchRequest.parse(MatchRequest.PREPARE, prefix + UUID.randomUUID(), address));
+        assertNull(MatchRequest.parse(MatchRequest.PREPARE, prefix + player + ";" + id, address));
+        assertNull(MatchRequest.parse(MatchRequest.PREPARE, prefix + player + ",extra", address));
+        assertNull(MatchRequest.parse(MatchRequest.PREPARE, legacy + "," + id + ",1-2-3-4-5," + player, address));
+        assertNull(MatchRequest.parse(MatchRequest.MATCH, prefix + player, address));
     }
 
     @Test

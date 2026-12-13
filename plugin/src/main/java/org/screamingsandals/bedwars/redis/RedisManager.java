@@ -213,7 +213,7 @@ final class RedisManager implements AutoCloseable {
                 sent = "OK".equals(client.set(key, reply, SetParams.setParams().xx().px(remaining)));
             }
         } finally {
-            if (!sent && !closed && MatchRequest.READY.equals(reply)) {
+            if (!sent && !closed && request.accepted(false).equals(reply)) {
                 mainThread.execute(() -> {
                     if (!closed) cancel.accept(request);
                 });

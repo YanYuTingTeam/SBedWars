@@ -60,6 +60,13 @@ final class RoomTeleportListener implements Listener {
         return false;
     }
 
+    static void restorePatrol(Player player) {
+        if (!isPatrolling(player)) return;
+        player.setGameMode(GameMode.SPECTATOR);
+        player.setAllowFlight(true);
+        player.setFlying(true);
+    }
+
     private Game destination(Player player, Location to) {
         for (String name : Main.getGameNames()) {
             Game game = Main.getGame(name);
@@ -118,11 +125,7 @@ final class RoomTeleportListener implements Listener {
                     || Bukkit.getWorld(world.getUID()) != world || (patrol && !isPatrolling(player))) return;
             transferring.add(player);
             try {
-                if (player.teleport(target) && patrol) {
-                    player.setGameMode(GameMode.SPECTATOR);
-                    player.setAllowFlight(true);
-                    player.setFlying(true);
-                }
+                if (player.teleport(target) && patrol) restorePatrol(player);
             } finally {
                 transferring.remove(player);
             }

@@ -76,7 +76,7 @@ public class RedisManagerTest {
             try (RedisManager redis = new RedisManager(client, Logger.getAnonymousLogger(), address, main::add,
                     () -> {}, request -> {
                         matches.incrementAndGet();
-                        return MatchRequest.READY;
+                        return request.accepted(false);
                     }, request -> cancelled.incrementAndGet())) {
                 redis.reconnect();
                 tick();
@@ -116,6 +116,20 @@ public class RedisManagerTest {
                 tick();
                 assertEquals(1, cancelled.get());
                 assertFalse(peer.exists(replyKey));
+                String ticketed = legacy + "," + id + "," + UUID.randomUUID() + "," + legacy.split(",")[0];
+                peer.set(replyKey, "waiting", SetParams.setParams().px(2000));
+                peer.publish(MatchRequest.PREPARE, ticketed);
+                tick();
+                await(() -> "reserved".equals(peer.get(replyKey)));
+                peer.set(replyKey, "waiting", SetParams.setParams().px(2000));
+                peer.publish(MatchRequest.PREPARE, ticketed);
+                prepare = main.poll(2, TimeUnit.SECONDS);
+                assertNotNull(prepare);
+                peer.del(replyKey);
+                prepare.run();
+                tick();
+                assertEquals(2, cancelled.get());
+                assertFalse(peer.exists(replyKey));
                 redis.reconnect();
                 tick();
                 redis.publish(rooms, true);
@@ -124,7 +138,7 @@ public class RedisManagerTest {
                 redis.publish(rooms, false);
                 peer.publish(MatchRequest.MATCH, legacy);
                 tick();
-                assertEquals(4, matches.get());
+                assertEquals(6, matches.get());
             }
             assertFalse(peer.exists(key));
         }

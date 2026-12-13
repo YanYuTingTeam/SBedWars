@@ -1,0 +1,84 @@
+# BedWars 内置管理员选房。/sbwjoin reload 只重载本文件。
+# Redis 匹配启用时自动生效。原 ServerJoiner 的配置迁移后也兼容非 Redis 子服。
+enabled-without-redis: false
+
+# 管理员权限节点(OP 默认拥有)
+admin-permission: 'sbedwarsserverjoiner.admin'
+
+# 管理员通过 /server 进入子服时传送的世界(默认 Lobby)
+lobby:
+  # 留空时使用第一个世界的出生点。
+  world: 'Lobby'
+  # 是否使用自定义坐标; false = 直接传送到该世界的默认出生点
+  use-custom-location: false
+  x: 0.5
+  y: 101.0
+  z: 0.5
+  yaw: 0.0
+  pitch: 0.0
+  # 进入大厅后是否自动切换旁观者模式
+  spectator-mode: true
+  # 进服后延迟多少 tick 传送并发送列表(默认 3 tick, 避免被其他进服逻辑覆盖)
+  delay-ticks: 3
+  # 开启时管理员直登进入本地选房大厅。关闭时沿用普通自动分房。
+  block-auto-join: true
+
+# 玩家进服/退服左下角原版广播消息控制(防止多地图子服互相刷屏)
+# 可选模式:
+#   none       -> 完全关闭进服/退服广播消息
+#   same-world -> 仅同世界玩家可见
+#   default    -> 保持服务器默认全服广播
+join-quit-message:
+  join: 'default'
+  quit: 'default'
+
+# 聊天栏房间列表样式
+menu:
+  header: '&6请选择你要加入的游戏:'
+  quick-join: '&c[快速加入]'
+  quick-join-hover:
+    - '&c点击快速加入'
+    - '&7自动加入人数最多的等待中房间'
+  # 是否隐藏没有任何房间的状态行(true = 有房间的状态才显示对应行)
+  hide-empty-rows: true
+  labels:
+    running: '&a运行中: '
+    waiting: '&6等待中: '
+    idle: '&b空闲中: '
+    stopped: '&c已停止: '
+  colors:
+    running: '&a'
+    waiting: '&6'
+    idle: '&b'
+    stopped: '&c'
+  # 鼠标悬停提示格式: 可用变量 {game} {players} {maxplayers} {status}
+  hover:
+    normal:
+      - '&c点击加入 &f{game}'
+      - '&7玩家: &f{players}/{maxplayers}'
+      - '&7状态: &f{status}'
+    running:
+      - '&c点击观战 &f{game}'
+      - '&7玩家: &f{players}/{maxplayers}'
+      - '&7状态: &f{status}'
+    stopped:
+      - '&c无法加入 &f{game}'
+      - '&7玩家: &f{players}/{maxplayers}'
+      - '&7状态: &f{status}'
+
+# 提示消息
+messages:
+  prefix: '&b&lSBJ &f>> '
+  no-permission: '&c你没有权限使用这个命令'
+  reloaded: '&a配置已重新加载'
+  game-not-found: '&c找不到房间: &f{game}'
+  game-stopped: '&c房间 &f{game} &c当前已停止或正在重置中, 无法加入'
+  no-quick-game: '&c当前没有可快速加入的等待中房间'
+  joining: '&a正在加入房间 &f{game}...'
+  spectating: '&a已以观战者身份进入房间 &f{game}'
+  lobby-not-found: '&c找不到配置的大厅世界: &f{world}'
+  teleported-lobby: '&a已返回大厅世界 &f{world}'
+  already-in-game: '&e你已经在房间 &f{game} &e中了'
+  cannot-switch: '&c游戏已经开始，无法切换房间。'
+  unavailable: '&c当前没有可加入的目标房间。'
+  reload-failed: '&c选房配置加载失败，请检查控制台。'

@@ -23,7 +23,6 @@ import org.screamingsandals.bedwars.Main;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.screamingsandals.bedwars.api.game.Game;
-import org.screamingsandals.bedwars.redis.RedisMatch;
 
 import java.util.List;
 
@@ -38,8 +37,7 @@ public class JoinCommand extends BaseCommand {
     @Override
     public boolean execute(CommandSender sender, List<String> args) {
         Player player = (Player) sender;
-        RedisMatch redis = Main.getInstance().getRedisMatch();
-        if (redis != null && redis.trySelectRoom(player, String.join(" ", args))) return true;
+        if (Main.getInstance().getRoomSelection().select(player, String.join(" ", args))) return true;
         if (Main.isPlayerInGame(player)) {
             player.sendMessage(i18n("you_are_already_in_some_game"));
             return true;
@@ -68,7 +66,7 @@ public class JoinCommand extends BaseCommand {
     public void completeTab(List<String> completion, CommandSender sender, List<String> args) {
         if (args.size() == 1) {
             completion.addAll(Main.getGameNames());
-            if (Main.getInstance().getRedisMatch() != null && sender.hasPermission("bw.bypass") && !Main.isGameExists("random")) {
+            if (Main.getInstance().getRoomSelection().allowed(sender) && !Main.isGameExists("random")) {
                 completion.add("random");
             }
         }

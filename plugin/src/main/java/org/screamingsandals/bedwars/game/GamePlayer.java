@@ -60,13 +60,26 @@ public class GamePlayer {
         changeGame(game, false);
     }
 
+    /** Restore the saved player state here. The caller owns the local destination, not the proxy. */
+    public void leaveToLocalLobby() {
+        if (game == null) return;
+        detach(false);
+        mainLobbyUsed = false;
+        isTeleportingFromGame_justForInventoryPlugins = true;
+        restoreRest();
+    }
+
+    private void detach(boolean useMainLobby) {
+        this.game.internalLeavePlayer(this, useMainLobby);
+        this.game = null;
+        this.isSpectator = false;
+        this.temporaryTransitionSpectatorLockMovement = false;
+        this.clean();
+    }
+
     public void changeGame(Game game, boolean gameEndLeave) {
         if (this.game != null && game == null) {
-            this.game.internalLeavePlayer(this);
-            this.game = null;
-            this.isSpectator = false;
-            this.temporaryTransitionSpectatorLockMovement = false;
-            this.clean();
+            detach(true);
             if (Game.isBungeeEnabled()) {
                 if (gameEndLeave
                         && !Main.isDisabling()
@@ -118,7 +131,7 @@ public class GamePlayer {
                 this.latestGame = this.game.getName();
             }
         } else if (this.game != null) {
-            this.game.internalLeavePlayer(this);
+            this.game.internalLeavePlayer(this, false);
             this.game = game;
             this.isSpectator = false;
             this.temporaryTransitionSpectatorLockMovement = false;

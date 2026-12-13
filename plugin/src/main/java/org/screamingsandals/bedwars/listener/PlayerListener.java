@@ -298,7 +298,7 @@ public class PlayerListener implements Listener {
             Main.getPlayerStatisticsManager().unloadStatistic(event.getPlayer());
         }
 
-        if (Main.getConfigurator().config.getBoolean("disable-server-message.player-join")) {
+        if (Main.getConfigurator().config.getBoolean("disable-server-message.player-leave")) {
             event.setQuitMessage(null);
         }
 
@@ -312,11 +312,15 @@ public class PlayerListener implements Listener {
         Player player = event.getPlayer();
 
         RedisMatch redis = Main.getInstance().getRedisMatch();
-        if (Game.isBungeeEnabled() && Main.getConfigurator().config.getBoolean("bungee.auto-game-connect", false)
+        boolean manual = Main.getInstance().getRoomSelection().intercept(player);
+        if (!manual && Game.isBungeeEnabled() && Main.getConfigurator().config.getBoolean("bungee.auto-game-connect", false)
                 && (redis == null || !redis.shouldSkipAutoJoin(player))) {
             new BukkitRunnable() {
                 public void run() {
-                    if (redis != null && (!player.isOnline() || Main.isPlayerInGame(player) || redis.shouldSkipAutoJoin(player))) return;
+                    if (redis != null) {
+                        redis.autoJoin(player);
+                        return;
+                    }
                     try {
                         Game game = null;
                         if (Main.getConfigurator().config.getBoolean("bungee.random-game-selection.enabled")) {

@@ -20,7 +20,6 @@
 package org.screamingsandals.bedwars.redis;
 
 import org.bukkit.Bukkit;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -37,36 +36,47 @@ import org.screamingsandals.bedwars.api.game.GameStatus;
 import org.screamingsandals.bedwars.game.Game;
 import org.spigotmc.event.player.PlayerSpawnLocationEvent;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 
-/** Accessed only from Bukkit's main thread. A preparation selects a room, it does not reserve a seat. */
+/** The Bukkit thread owns all admissions from prepare through spawn and actual game entry. */
 final class RedisPlayerListener implements Listener, PluginMessageListener {
     private static final String FAILED = "§c目标游戏已不可用，请从大厅重新加入。";
+    private static final String FULL = "The server is full!";
     private final Main plugin;
     private final RedisSettings settings;
     private boolean stopping;
-    private final Map<UUID, Target> pending = new HashMap<>();
-    // Bind a consumed preparation to this specific login, not a later session of the same UUID.
-    private final Map<Player, Target> loggingIn = new IdentityHashMap<>();
+    private final MatchSeats<Game> seats = new MatchSeats<>(System::nanoTime);
+    private final Map<UUID, Target> targets = new HashMap<>();
+    private final Map<UUID, Game> participants = new HashMap<>();
+
+    private enum Source { MATCH, INVITE, FOLLOW, REPORT }
 
     private static final class Target {
         final Game game;
-        final MatchRequest request; // ServerShout invitations have no Redis request.
+        final MatchRequest request;
         final GameStatus status;
+        final Source source;
+        MatchSeats.Seat<Game> seat;
+        Player connection;
         BukkitTask timeout;
         boolean invalid;
 
-        Target(Game game, MatchRequest request) {
+        Target(Game game, MatchRequest request, Source source) {
             this.game = game;
             this.request = request;
+            this.source = source;
             this.status = game.getStatus();
+        }
+
+        boolean prepared() {
+            return request != null && request.requestId != null;
+        }
+
+        boolean participant() {
+            return source == Source.MATCH || source == Source.FOLLOW;
         }
     }
 
@@ -85,25 +95,52 @@ final class RedisPlayerListener implements Listener, PluginMessageListener {
 
     String handle(MatchRequest request) {
         if (stopping) return MatchRequest.UNAVAILABLE;
-        Game game = request.arena.isEmpty() ? bestRoom(request.mode) : Main.getGame(request.arena);
-        if (game == null || !request.mode.equals(settings.modeFor(game))) return MatchRequest.UNAVAILABLE;
-        Player player = Bukkit.getPlayer(request.playerId);
-        if (player != null && player.isOnline()) {
-            if (request.requestId != null && !localRequest(player, request.requestId)) return MatchRequest.UNAVAILABLE;
-            if (plugin.getGameOfPlayer(player) == game) return MatchRequest.JOINED;
-            if (!canJoin(game)) return MatchRequest.UNAVAILABLE;
-            remove(pending, request.playerId);
-            return join(player, game) ? MatchRequest.JOINED : MatchRequest.UNAVAILABLE;
+        UUID id = request.playerId;
+        Target previous = targets.get(id);
+        if (previous != null && (previous.connection != null || (previous.prepared() && request.requestId == null))) {
+            return MatchRequest.UNAVAILABLE;
         }
-        if (!canJoin(game)) return MatchRequest.UNAVAILABLE;
-        Target target = new Target(game, request);
-        put(pending, request.playerId, target, request.requestId == null ? 60L : 600L);
-        return MatchRequest.READY;
+        Game game = request.arena.isEmpty() ? bestRoom(request.mode) : Main.getGame(request.arena);
+        if (game == null || game.getStatus() != GameStatus.WAITING || !request.mode.equals(settings.modeFor(game))
+                || RedisMatch.spawn(game) == null) return MatchRequest.UNAVAILABLE;
+        Player player = Bukkit.getPlayer(id);
+        boolean local = player != null && player.isOnline();
+        if (local) {
+            if (request.requestId != null && !localRequest(player, request.requestId)) return MatchRequest.UNAVAILABLE;
+            if (RoomTeleportListener.isPatrolling(player)) return MatchRequest.UNAVAILABLE;
+            if (plugin.getGameOfPlayer(player) == game) {
+                participants.put(id, game);
+                return request.accepted(true);
+            }
+        }
+        Target target = new Target(game, request, Source.MATCH);
+        if (target.prepared()) {
+            UUID ticket = request.ticket == null ? id : request.ticket;
+            MatchSeats.Seat<Game> old = seats.active(id);
+            if (old != null && (old.game != game || !old.ticket.equals(ticket))) return MatchRequest.UNAVAILABLE;
+            target.seat = seats.reserve(id, game, ticket, game.countPlayers(), game.getMaxPlayers());
+            if (target.seat == null) return MatchRequest.FULL;
+        } else if (!canJoin(game, id)) {
+            return MatchRequest.UNAVAILABLE;
+        }
+        if (previous != null) discard(id, previous);
+        if (local) {
+            try {
+                if (!join(player, game)) return MatchRequest.UNAVAILABLE;
+                participants.put(id, game);
+            } finally {
+                seats.release(id, target.seat);
+            }
+        } else {
+            // Keep the expired intent for two minutes after the 30s hold. A delayed Connect must not auto-fill another room.
+            remember(id, target, target.prepared() ? 3000L : 60L);
+        }
+        return request.accepted(local);
     }
 
     void cancelPreparation(MatchRequest request) {
-        Target target = pending.get(request.playerId);
-        if (target != null && target.request == request) remove(pending, request.playerId);
+        Target target = targets.get(request.playerId);
+        if (target != null && target.request == request && target.connection == null) discard(request.playerId, target);
     }
 
     private boolean localRequest(Player player, UUID requestId) {
@@ -116,61 +153,86 @@ final class RedisPlayerListener implements Listener, PluginMessageListener {
     public void onPluginMessageReceived(String channel, Player carrier, byte[] message) {
         ServerInvite invite = ServerInvite.parse(channel, message);
         if (invite == null || stopping) return;
-        // The proxy can deliver through any connected player, including the inviter.
-        Player player = Bukkit.getPlayer(invite.playerId);
-        Target existing = pending.get(invite.playerId);
-        if ((existing != null && existing.request != null) || (player != null && loggingIn.containsKey(player))) return;
+        UUID id = invite.playerId;
+        Target existing = targets.get(id);
+        if (existing != null && (existing.request != null || (existing.source == Source.REPORT && !invite.forwarded))) return;
+        Player player = Bukkit.getPlayer(id);
         Player inviter = Bukkit.getPlayer(invite.inviterId);
         Game game = inviter == null ? null : (Game) plugin.getGameOfPlayer(inviter);
+        // AerParty can send serverinvite before the leader's Bukkit Join, then repeat it on the member's switch.
+        boolean follow = false;
+        boolean staleLeader = false;
+        if (game == null && !invite.forwarded) {
+            Target leader = targets.get(invite.inviterId);
+            if (leader != null && leader.participant()) {
+                game = leader.game;
+                follow = true;
+                staleLeader = leader.invalid || (leader.seat != null && seats.active(invite.inviterId) != leader.seat);
+            }
+        } else if (game != null && !invite.forwarded) {
+            follow = participants.get(invite.inviterId) == game && !game.isSpectator(inviter);
+        }
         if (game != null && player != null && plugin.getGameOfPlayer(player) == game) return;
-        if (!canJoin(game)) game = bestRoom(null);
+        if (existing != null && existing.source == Source.FOLLOW && !invite.forwarded) return;
+        if (!follow && !invite.forwarded && !canJoin(game, id)) game = bestRoom(null);
         if (game == null) return;
-        if (player != null && player.isOnline()) {
-            remove(pending, invite.playerId);
-            if (!join(player, game)) player.sendMessage(FAILED);
+        Target target = new Target(game, null, invite.forwarded ? Source.REPORT : follow ? Source.FOLLOW : Source.INVITE);
+        if (staleLeader || (follow && game.getStatus() != GameStatus.WAITING)) target.invalid = true;
+        if (existing != null && existing.game == game && existing.source == target.source) return;
+        Player connection = existing == null ? null : existing.connection;
+        if (existing != null) discard(id, existing);
+        if (connection != null) {
+            // Replacement between Login and Join must stay bound to the same connection.
+            bind(connection, target);
+        } else if (player != null && player.isOnline()) {
+            if (RoomTeleportListener.isPatrolling(player)) {
+                enterPatrol(player, target);
+                return;
+            }
+            if (!enter(player, target)) {
+                if (follow) player.kickPlayer(FULL);
+                else player.sendMessage(FAILED);
+            }
         } else {
-            put(pending, invite.playerId, new Target(game, null), 60L);
+            remember(id, target, 60L);
         }
     }
 
-    void selectRoom(Player player, String name) {
-        org.screamingsandals.bedwars.api.game.Game current = plugin.getGameOfPlayer(player);
-        if (current != null && current.getStatus() != GameStatus.WAITING) {
-            player.sendMessage("§c游戏已经开始，无法切换房间。");
-            return;
-        }
-        Game game = Main.getGame(name);
-        if (name.isEmpty() || (game == null && name.equalsIgnoreCase("random"))) game = bestRoom(null);
-        if (game != null && game == current) return;
-        if (!canJoin(game) || !join(player, game)) player.sendMessage("§c当前没有可加入的目标房间。");
+    void autoJoin(Player player) {
+        Game game = bestRoom(null);
+        if (game == null || !join(player, game)) player.kickPlayer(FULL);
     }
 
     private Game bestRoom(String mode) {
-        List<Game> candidates = new ArrayList<>();
-        int highest = 0;
-        for (String name : Main.getGameNames()) {
-            Game game = Main.getGame(name);
-            if (game.getStatus() != GameStatus.WAITING || !canJoin(game)) continue;
-            if (mode != null && !mode.equals(settings.modeFor(game))) continue;
-            int count = game.countPlayers();
-            if (count > highest) {
-                candidates.clear();
-                highest = count;
-            }
-            if (count == highest) candidates.add(game);
-        }
-        return candidates.isEmpty() ? null : candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+        return RoomSelection.bestRoom(game -> canJoin(game) && (mode == null || mode.equals(settings.modeFor(game))));
+    }
+
+    boolean reservedForOthers(Game game, UUID entrant) {
+        return game.getStatus() == GameStatus.WAITING && seats.protects(game, entrant, game.countPlayers(), game.getMaxPlayers());
     }
 
     boolean canJoin(Game game) {
-        if (stopping || RedisMatch.spawn(game) == null) return false;
-        if (game.getStatus() == GameStatus.RUNNING) return game.getOriginalOrInheritedSpectatorJoin();
-        return game.countPlayers() < game.getMaxPlayers();
+        return canJoin(game, null);
     }
 
-    private boolean valid(Target target) {
-        return !stopping && !target.invalid && target.game.getStatus() == target.status
-                && (target.request == null || target.request.mode.equals(settings.modeFor(target.game))) && canJoin(target.game);
+    private boolean canJoin(Game game, UUID id) {
+        if (stopping || RedisMatch.spawn(game) == null) return false;
+        if (game.getStatus() == GameStatus.RUNNING) return game.getOriginalOrInheritedSpectatorJoin();
+        return game.countPlayers() < game.getMaxPlayers() && !reservedForOthers(game, id);
+    }
+
+    private boolean valid(UUID id, Target target) {
+        return !target.invalid && target.game.getStatus() == target.status
+                && (target.seat == null || seats.active(id) == target.seat)
+                && (target.request == null || target.request.mode.equals(settings.modeFor(target.game)))
+                && canJoin(target.game, id);
+    }
+
+    private boolean enter(Player player, Target target) {
+        UUID id = player.getUniqueId();
+        if (!valid(id, target) || !join(player, target.game)) return false;
+        if (target.participant()) participants.put(id, target.game);
+        return true;
     }
 
     boolean join(Player player, Game game) {
@@ -186,100 +248,147 @@ final class RedisPlayerListener implements Listener, PluginMessageListener {
     }
 
     boolean hasTarget(Player player) {
-        return loggingIn.containsKey(player) || pending.containsKey(player.getUniqueId());
+        return targets.containsKey(player.getUniqueId());
+    }
+
+    private void bind(Player player, Target target) {
+        UUID id = player.getUniqueId();
+        target.connection = player;
+        if (!valid(id, target)) {
+            target.invalid = true;
+        } else if (target.status == GameStatus.WAITING && target.seat == null) {
+            target.seat = seats.reserve(id, target.game, id, target.game.countPlayers(), target.game.getMaxPlayers());
+            if (target.seat == null) target.invalid = true;
+        }
+        remember(id, target, 1200L);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onLogin(PlayerLoginEvent event) {
         if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) return;
         Player player = event.getPlayer();
-        UUID uuid = player.getUniqueId();
-        if (!pending.containsKey(uuid)) return;
-        if (Bukkit.getPlayer(uuid) != null) {
+        UUID id = player.getUniqueId();
+        Target target = targets.get(id);
+        if (target == null) return;
+        if (Bukkit.getPlayer(id) != null || target.connection != null) {
             event.disallow(PlayerLoginEvent.Result.KICK_OTHER, "§c旧连接尚未退出，请重新加入。");
             return;
         }
-        Target target = remove(pending, uuid);
-        if (valid(target)) {
-            put(loggingIn, player, target, 1200L);
-        } else {
-            event.disallow(PlayerLoginEvent.Result.KICK_OTHER, FAILED);
+        bind(player, target);
+        if (target.invalid && !player.hasPermission("aerreport.staff.main")) {
+            event.disallow(PlayerLoginEvent.Result.KICK_FULL, FULL);
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onLoginResult(PlayerLoginEvent event) {
-        if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) remove(loggingIn, event.getPlayer());
+        if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) clearConnection(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onSpawn(PlayerSpawnLocationEvent event) {
-        Target target = loggingIn.get(event.getPlayer());
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        Target target = targets.get(id);
         if (target == null) {
-            if (!hasTarget(event.getPlayer()) && RoomMenu.shouldShow(event.getPlayer()) && Game.isBungeeEnabled()
-                    && !Bukkit.getWorlds().isEmpty()) {
-                event.setSpawnLocation(Bukkit.getWorlds().get(0).getSpawnLocation());
-            }
-            return;
+            Location location = plugin.getRoomSelection().lobbySpawn(player);
+            if (location != null) event.setSpawnLocation(location.clone());
+        } else if ((target.connection == null || target.connection == player) && valid(id, target)) {
+            Location spawn = RedisMatch.spawn(target.game);
+            if (spawn != null) event.setSpawnLocation(spawn.clone());
         }
-        if (!valid(target)) return;
-        Location spawn = RedisMatch.spawn(target.game);
-        event.setSpawnLocation(spawn.clone());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        Target target = remove(loggingIn, player);
-        Target late = remove(pending, player.getUniqueId());
-        if (target == null) target = late;
-        if (target == null) {
-            if (!stopping && RoomMenu.shouldShow(player) && !Main.isPlayerInGame(player)) {
-                event.setJoinMessage(null);
-                if (Game.isBungeeEnabled()) {
-                    player.setGameMode(GameMode.SPECTATOR);
-                    player.setAllowFlight(true);
-                    player.setFlying(true);
+        Target target = targets.get(player.getUniqueId());
+        if (target == null && !RoomTeleportListener.isPatrolling(player)) return;
+        event.setJoinMessage(null);
+        // AerReport restores the patrol marker at HIGHEST too. Wait for its handler regardless of registration order.
+        if (player.hasPermission("aerreport.staff.main")) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline() && Bukkit.getPlayer(player.getUniqueId()) == player) finishJoin(player);
+            }, 1L);
+        } else {
+            finishJoin(player);
+        }
+    }
+
+    private void enterPatrol(Player player, Target target) {
+        // Only a forwarded report can initiate spectator admission. AerReport supplies the exact TP afterwards.
+        if (target.source == Source.REPORT && target.status == GameStatus.RUNNING && enter(player, target)) {
+            RoomTeleportListener.restorePatrol(player);
+        }
+    }
+
+    private void finishJoin(Player player) {
+        UUID id = player.getUniqueId();
+        Target target = targets.get(id);
+        if (target != null && target.connection != null && target.connection != player) {
+            player.kickPlayer(FULL);
+            return;
+        }
+        if (RoomTeleportListener.isPatrolling(player)) {
+            if (target != null) {
+                try {
+                    enterPatrol(player, target);
+                } finally {
+                    discard(id, target);
                 }
-                RoomMenu.show(player, this::canJoin);
             }
             return;
         }
-        event.setJoinMessage(null);
-        if (!valid(target) || !join(player, target.game)) player.kickPlayer(FAILED);
+        if (target == null) return;
+        try {
+            if (!enter(player, target)) player.kickPlayer(FULL);
+        } finally {
+            discard(id, target);
+        }
+    }
+
+    void left(Player player, org.screamingsandals.bedwars.api.game.Game game) {
+        participants.remove(player.getUniqueId(), game);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        remove(loggingIn, event.getPlayer());
+        Player player = event.getPlayer();
+        clearConnection(player);
+        participants.remove(player.getUniqueId());
     }
 
-    private <K> void put(Map<K, Target> entries, K key, Target target, long ticks) {
-        remove(entries, key);
-        entries.put(key, target);
-        target.timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> entries.remove(key, target), ticks);
+    private void clearConnection(Player player) {
+        UUID id = player.getUniqueId();
+        Target target = targets.get(id);
+        if (target != null && target.connection == player) discard(id, target);
     }
 
-    private <K> Target remove(Map<K, Target> entries, K key) {
-        Target old = entries.remove(key);
-        if (old != null) old.timeout.cancel();
-        return old;
+    private void remember(UUID id, Target target, long ticks) {
+        if (target.timeout != null) target.timeout.cancel();
+        targets.put(id, target);
+        target.timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> discard(id, target), ticks);
     }
 
-    // A rebuild can reuse the same Game and return to WAITING before a transfer arrives.
+    private void discard(UUID id, Target target) {
+        if (!targets.remove(id, target)) return;
+        target.timeout.cancel();
+        seats.release(id, target.seat);
+    }
+
+    // Rebuilding may reuse the very same Game object. Never carry a ticket into the next round.
     void invalidate(org.screamingsandals.bedwars.api.game.Game game) {
-        for (Target target : pending.values()) {
-            if (target.game == game) target.invalid = true;
-        }
-        for (Target target : loggingIn.values()) {
-            if (target.game == game) target.invalid = true;
-        }
+        targets.forEach((id, target) -> {
+            if (target.game == game) {
+                target.invalid = true;
+                seats.release(id, target.seat);
+            }
+        });
+        participants.values().removeIf(current -> current == game);
     }
 
     void clear() {
-        pending.values().forEach(target -> target.timeout.cancel());
-        loggingIn.values().forEach(target -> target.timeout.cancel());
-        pending.clear();
-        loggingIn.clear();
+        new HashMap<>(targets).forEach(this::discard);
+        participants.clear();
     }
 }

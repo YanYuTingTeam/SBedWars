@@ -897,6 +897,10 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
     }
 
     public void internalLeavePlayer(GamePlayer gamePlayer) {
+        internalLeavePlayer(gamePlayer, true);
+    }
+
+    void internalLeavePlayer(GamePlayer gamePlayer, boolean useMainLobby) {
         if (status == GameStatus.DISABLED) {
             return;
         }
@@ -942,7 +946,7 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
 
         gamePlayer.player.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
 
-        if (Main.getConfigurator().config.getBoolean("mainlobby.enabled")
+        if (useMainLobby && Main.getConfigurator().config.getBoolean("mainlobby.enabled")
                 && !Main.getConfigurator().config.getBoolean("bungee.enabled")) {
             try {
                 Location mainLobbyLocation = MiscUtils.readLocationFromString(
@@ -1516,6 +1520,12 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
             } else {
                 player.sendMessage(i18n("game_already_running").replace("%arena%", this.name));
             }
+            return;
+        }
+
+        // All entry points (including signs, commands and addons) must respect an acknowledged Redis seat.
+        if (Main.getInstance().getRedisMatch() != null && Main.getInstance().getRedisMatch().reservedForOthers(this, player)) {
+            player.sendMessage(i18n("game_is_full").replace("%arena%", this.name));
             return;
         }
 

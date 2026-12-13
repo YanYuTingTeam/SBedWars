@@ -47,9 +47,47 @@ public class ServerInviteTest {
         byte[] data = encode("serverinvite", player + "," + inviter);
         for (String channel : Arrays.asList("BungeeCord", "bungeecord:main")) {
             ServerInvite invite = ServerInvite.parse(channel, data);
+            assertFalse(invite.forwarded);
             assertEquals(player, invite.playerId);
             assertEquals(inviter, invite.inviterId);
         }
+    }
+
+    @Test
+    public void legacyMatchNotificationIsNotAnArenaInvite() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeUTF("SBWJoinerMatch");
+            out.writeShort(38);
+            out.writeUTF(player.toString());
+        }
+        byte[] packet = bytes.toByteArray();
+        assertEquals(player, ServerInvite.legacyMatch("BungeeCord", packet));
+        assertNull(ServerInvite.parse("BungeeCord", packet));
+        assertNull(ServerInvite.legacyMatch("other", packet));
+        assertNull(ServerInvite.legacyMatch("BungeeCord", Arrays.copyOf(packet, packet.length - 1)));
+        assertNull(ServerInvite.legacyMatch("BungeeCord", Arrays.copyOf(packet, packet.length + 1)));
+        assertNull(ServerInvite.legacyMatch("BungeeCord", encode("serverinvite", player + "," + inviter)));
+    }
+
+    @Test
+    public void decodesAerReportForwardAndChecksPayloadLength() throws IOException {
+        byte[] inner = encode("serverinvite", player + "," + inviter);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeUTF("BungeeCord");
+            out.writeShort(inner.length);
+            out.write(inner);
+        }
+        byte[] envelope = bytes.toByteArray();
+        ServerInvite invite = ServerInvite.parse("BungeeCord", envelope);
+        assertTrue(invite.forwarded);
+        assertEquals(player, invite.playerId);
+        assertEquals(inviter, invite.inviterId);
+        assertNull(ServerInvite.parse("BungeeCord", Arrays.copyOf(envelope, envelope.length - 1)));
+        assertNull(ServerInvite.parse("BungeeCord", Arrays.copyOf(envelope, envelope.length + 1)));
+        envelope[envelope.length - inner.length - 1]--;
+        assertNull(ServerInvite.parse("BungeeCord", envelope));
     }
 
     @Test

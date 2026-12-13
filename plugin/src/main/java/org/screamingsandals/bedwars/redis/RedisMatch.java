@@ -82,19 +82,19 @@ public final class RedisMatch implements Listener, AutoCloseable {
     }
 
     public boolean shouldSkipAutoJoin(Player player) {
-        return players.isStopping() || hasTarget(player) || RoomMenu.shouldShow(player) || RoomTeleportListener.isPatrolling(player);
+        return players.isStopping() || hasTarget(player) || RoomTeleportListener.isPatrolling(player);
     }
 
-    public boolean tryShowMenu(Player player) {
-        if (!player.hasPermission("bw.bypass")) return false;
-        RoomMenu.show(player, players::canJoin);
-        return true;
+    public boolean reservedForOthers(Game game, Player player) {
+        return players.reservedForOthers(game, player.getUniqueId());
     }
 
-    public boolean trySelectRoom(Player player, String name) {
-        if (!player.hasPermission("bw.bypass")) return false;
-        players.selectRoom(player, name);
-        return true;
+    public void autoJoin(Player player) {
+        if (player.isOnline() && !Main.isPlayerInGame(player) && !shouldSkipAutoJoin(player)) players.autoJoin(player);
+    }
+
+    boolean isStopping() {
+        return players.isStopping();
     }
 
     private static boolean loaded(World world) {
@@ -201,6 +201,7 @@ public final class RedisMatch implements Listener, AutoCloseable {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onLeave(BedwarsPlayerLeaveEvent event) {
+        players.left(event.getPlayer(), event.getGame());
         requestSync();
     }
 

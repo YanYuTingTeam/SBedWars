@@ -52,7 +52,7 @@ final class RedisSettings {
             throw new IllegalArgumentException("Invalid redis.mode");
         }
         PluginManager plugins = Bukkit.getPluginManager();
-        prefix = (plugins.getPlugin("BedwarsXP") == null ? "" : "xp")
+        prefix = (plugins.getPlugin("SBedwarsXP") == null && plugins.getPlugin("BedwarsXP") == null ? "" : "xp")
                 + (plugins.getPlugin("CrackShot") == null ? "" : "gun")
                 + (plugins.getPlugin("BedwarsKit") == null ? "" : "kit");
     }
