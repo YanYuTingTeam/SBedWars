@@ -821,7 +821,10 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
 
         if (Main.getConfigurator().config.getBoolean("tab.enable") && Main.getConfigurator().config.getBoolean("tab.hide-foreign-players")) {
             Bukkit.getOnlinePlayers().stream().filter(p -> Main.getInstance().getGameOfPlayer(p) != this).forEach(gamePlayer::hidePlayer);
-            players.forEach(p -> p.showPlayer(gamePlayer.player));
+            players.forEach(p -> {
+                p.showPlayer(gamePlayer.player);
+                gamePlayer.showPlayer(p.player);
+            });
         }
 
         if (status == GameStatus.WAITING) {
@@ -886,7 +889,7 @@ public class Game implements org.screamingsandals.bedwars.api.game.Game {
 
             makeSpectator(gamePlayer, true);
             createdHolograms.forEach(hologram -> {
-                if (teamsInGame.stream().noneMatch(t -> t.getProtectHolo().equals(hologram))) {
+                if (teamsInGame.stream().noneMatch(t -> t.hasProtectHolo() && t.getProtectHolo().equals(hologram))) {
                     hologram.addViewer(gamePlayer.player);
                 }
             });
